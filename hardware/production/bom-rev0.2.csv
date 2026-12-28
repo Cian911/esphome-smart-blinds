@@ -1,0 +1,28 @@
+Item #,*Designator,*Qty,Manufacturer,*Mfg Part #,Description / Value,*Package/Footprint ,Type,Your Instructions / Notes
+1,"C1,C3",2,Samsung,CL31A106KBHNNNE,10uF 50V X5R 1206 (on 20V VBUS: must be >=35V),1206,SMD,LCSC C13585
+2,C2,1,Samsung,CL10A105KB8NNNC,1uF 50V X5R 0603 (on 20V VHV: must be >=35V),0603,SMD,Rev 0.2: was 25V 0402 - do NOT substitute a 25V part; LCSC C15849
+3,"C4,C12,C14",3,Samsung,CL10B104KB8NNNC,100nF 50V X7R 0603 (on 20V VBUS: must be >=35V),0603,SMD,LCSC C1591
+4,"C5,C9,C11,C17",4,Samsung,CL05B104KO5NNNC,100nF 16V X7R 0402,0402,SMD,LCSC C1525
+5,"C6,C7",2,Samsung,CL21A226MAQNNNE,22uF 25V X5R 0805,0805,SMD,LCSC C45783
+6,C8,1,Samsung,CL10A106KP8NNNC,10uF 10V X5R 0603,0603,SMD,LCSC C19702
+7,C10,1,Samsung,CL05A105KA5NQNC,1uF 25V X5R 0402,0402,SMD,LCSC C52923
+8,C13,1,FH,0402B223K500NT,22nF 50V X7R 0402,0402,SMD,LCSC C1532
+9,C15,1,KNSCHA,CS100UF35V167RV0155,"100uF 35V aluminium electrolytic, low-ESR, 6.3x7.7mm. Equivalent >=35V low-ESR OK",SMD 6.3x7.7mm,SMD,Polarised: pad 1 = +; LCSC C5250968
+10,C16,1,Samsung,CL10A475KO8NNNC,4.7uF 16V X5R 0603,0603,SMD,LCSC C19666
+11,D1,1,Hubei KENTO,KT-0603R,Red LED 0603,0603,SMD,Polarised: pin 1 = cathode; LCSC C2286
+12,D2,1,Hubei KENTO,KT-0603G,Green LED 0603,0603,SMD,Polarised: pin 1 = cathode; LCSC C12624
+13,J1,1,Korean Hroparts,TYPE-C-31-M-12,USB-C receptacle 16-pin,USB-C 16P SMD,SMD,4 shell legs are through-hole: must be soldered; LCSC C165948
+14,J2,1,JST,B4B-XH-A(LF)(SN),JST XH 4-pin vertical (through-hole),JST XH 4P vertical,thru-hole,"Through-hole, top side; LCSC C144395"
+15,L1,1,Sumida,CDRH6D28NP-3R9NC,3.9uH 2.6A shielded power inductor,SMD 6.7x6.7mm,SMD,LCSC C2453009
+16,R1,1,UNI-ROYAL,1206W4F0000T5E,0 ohm jumper 1206,1206,SMD,Rev 0.2: was 1k - must be 0 ohm for CH224A; LCSC C17888
+17,R2,1,UNI-ROYAL,0402WGF1003TCE,100k 1% 0402,0402,SMD,LCSC C25741
+18,"R3,R4,R7,R8",4,Yageo,RC0402FR-0710KL,10k 1% 0402,0402,SMD,LCSC C60490
+19,"R5,R6,R11",3,UNI-ROYAL,0402WGF1001TCE,1k 1% 0402,0402,SMD,LCSC C11702
+20,"R9,R10",2,Vishay,WSL2512R1000FEA,0.10 ohm 1% 1W 2512 current-sense resistor,2512,SMD,Any 0.10 ohm 1% >=1W 2512 is an acceptable substitute; LCSC C844904
+21,R12,1,UNI-ROYAL,0402WGF1203TCE,120k 1% 0402 (sets CH224A to 20V),0402,SMD,Rev 0.2: new part - 1% tolerance required; LCSC C25750
+22,"R13,R14",2,UNI-ROYAL,0402WGF4701TCE,4.7k 1% 0402 (I2C pull-ups),0402,SMD,Rev 0.2: new parts; LCSC C25900
+23,"SW1,SW2",2,XKB Connectivity,TS-1187A-B-A-B,Tactile switch 5.1x5.1mm SMD,SMD 5.1x5.1mm,SMD,LCSC C318884
+24,U1,1,WCH,CH224A,USB-PD sink controller ESSOP-10,ESSOP-10,SMD,Rev 0.2: CH224A ONLY - do NOT substitute CH224K (EOL; would be destroyed on this board); LCSC C42459160
+25,U2,1,Diodes Inc,AP63203WU-7,3.3V 2A synchronous buck converter,TSOT-26,SMD,LCSC C780769
+26,U3,1,Espressif,ESP32-S3-WROOM-1-N8,ESP32-S3 Wi-Fi/BLE module 8MB flash,Module SMD 25.5x18mm,SMD,LCSC C2913198
+27,U4,1,ADI/Trinamic,TMC2209-LA-T,Stepper motor driver QFN-28 5x5mm (tape & reel version of TMC2209-LA),QFN-28,SMD,TMC2209-LA (non-T) is the same silicon and also acceptable; LCSC C2150710

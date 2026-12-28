@@ -1,0 +1,773 @@
+# Smart roller blind controller
+#
+# ESP32-S3 + TMC2209 + CH224A (USB-C PD) on the rev 0.2 board in hardware/.
+#
+# First run: use JOG UP / JOG DOWN to move the blind to each end, then press
+# "Set TOP stop here" / "Set BOTTOM stop here". See the README for the rest.
+#
+# GPIO map
+#   0   BOOT button (SW2)         11  PD power good, active low
+#   1   VBUS sense (1:11)         14  Green LED (D2)
+#   4   TMC2209 INDEX             15  TMC2209 DIR, held low
+#   5   TMC2209 UART RX           16  TMC2209 UART TX (through R5, 1k)
+#   6   TMC2209 DIAG              17  TMC2209 ENN
+#   7   TMC2209 STEP, held low    21  Red LED (D1)
+#   9   CH224A SCL                10  CH224A SDA
+#
+# GPIO8 goes to CH224A CFG1 and must stay unconfigured. R12 on that pin selects
+# 20 V, and driving it would override the resistor.
+
+substitutions:
+  name: smart-blinds
+  friendly_name: Smart Blinds
+  # Motor current (RMS). Tuned for the 10-pocket gear in models/.
+  run_current: 1150mA
+  # CH224A I2C address, 0x22 or 0x23
+  ch224_addr: "0x22"
+  # The motor will not move below this supply voltage
+  motor_min_volts: "8.0"
+  # StallGuard is unreliable at low speed, so ignore it while accelerating
+  stall_ignore_ms: "1000"
+  # Red LED flash cycle
+  red_flash_ms: "300"
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  min_version: 2026.11.0
+  name_add_mac_suffix: false
+  # Keeps memory use down when compiling on a Raspberry Pi
+  compile_process_limit: 1
+  # Separate Home Assistant device for the fault simulation controls
+  devices:
+    - id: sim_device
+      name: "${friendly_name} Simulation"
+      relation: via
+  on_boot:
+    # Restore the saved position without moving
+    - priority: -100
+      then:
+        - stepper.report_position:
+            id: blind_stepper
+            position: !lambda return id(saved_position);
+        - stepper.set_target:
+            id: blind_stepper
+            target: !lambda return id(saved_position);
+    # Driver setup over UART
+    - priority: -101
+      then:
+        # Clear GSTAT. The stall trigger only fires when it reads 0, and the
+        # reset flag is always set after power-up.
+        - lambda: id(blind_stepper).write_register(0x01, 0x07);
+        - tmc2209.configure:
+            microsteps: 2
+            interpolation: true
+            # StallGuard4 needs StealthChop
+            enable_spreadcycle: false
+            # StealthChop at every speed
+            tpwm_threshold: 0
+            # Stall output on DIAG at every speed (see stall_ignore_ms)
+            tcool_threshold: 1048575
+        - tmc2209.stallguard:
+            threshold: !lambda return (int) id(sg_threshold).state;
+        - tmc2209.currents:
+            standstill_mode: freewheeling
+            run_current: ${run_current}
+            ihold: 0
+
+esp32:
+  variant: esp32s3
+  flash_size: 8MB
+  framework:
+    type: esp-idf
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+
+# Default is 60s, which could lose the position in a power cut
+preferences:
+  flash_write_interval: 5s
+
+api:
+  # encryption:
+  #   key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "Smart Blinds Fallback"
+    password: !secret fallback_ap_password
+
+captive_portal:
+
+external_components:
+  - source: github://slimcdk/esphome-custom-components
+    components: [tmc2209_hub, tmc2209, stepper]
+
+uart:
+  tx_pin: GPIO16
+  rx_pin: GPIO5
+  baud_rate: 500000
+
+# Both LEDs are driven from the 50ms interval below
+output:
+  - platform: gpio
+    id: led_red                 # D1
+    pin: GPIO21
+  - platform: gpio
+    id: led_green               # D2
+    pin: GPIO14
+  - platform: gpio
+    id: tmc_step_unused
+    pin: GPIO7
+  - platform: gpio
+    id: tmc_dir_unused
+    pin: GPIO15
+
+globals:
+  - id: saved_position
+    type: int
+    restore_value: true
+    initial_value: "0"
+  - id: jog_mode
+    type: bool
+    restore_value: false
+    initial_value: "false"
+  - id: fault_active
+    type: bool
+    restore_value: false
+    initial_value: "false"
+  - id: move_started_ms
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
+  # True while a simulated fault is being raised
+  - id: sim_firing
+    type: bool
+    restore_value: false
+    initial_value: "false"
+  # True if the current fault is a simulated one
+  - id: sim_fault_active
+    type: bool
+    restore_value: false
+    initial_value: "false"
+  # Simulated fault bits, ORed into "Driver status"
+  - id: sim_gstat
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
+  - id: sim_drv_status
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
+
+stepper:
+  - platform: tmc2209
+    id: blind_stepper
+    address: 0x00
+    enn_pin: GPIO17
+    diag_pin:
+      number: GPIO6
+      mode:
+        input: true
+        pulldown: true
+    index_pin: GPIO4
+    rsense: 100 mOhm
+    vsense: false
+    max_speed: 75 steps/s
+    acceleration: 300 steps/s^2
+    deceleration: 300 steps/s^2
+    on_stall:
+      - if:
+          condition:
+            lambda: |-
+              return id(blind_stepper).current_position != id(blind_stepper).target_position &&
+                     (millis() - id(move_started_ms)) > ${stall_ignore_ms};
+          then:
+            - script.execute: handle_stall
+    on_status:
+      - script.execute:
+          id: handle_status
+          code: !lambda return (int) code;
+
+script:
+  # All moves go through here. limited clamps the target between the two stops,
+  # jogging does not.
+  - id: move_to
+    mode: restart
+    parameters:
+      target: int
+      limited: bool
+    then:
+      - if:
+          condition:
+            binary_sensor.is_on: motor_power_ok
+          then:
+            - lambda: |-
+                int32_t t = target;
+                if (limited) {
+                  const int32_t a = (int32_t) id(bottom_stop).state;
+                  const int32_t b = (int32_t) id(top_stop).state;
+                  t = std::max(std::min(a, b), std::min(std::max(a, b), t));
+                }
+                id(jog_mode) = !limited;
+                id(clear_fault).execute();
+                id(move_started_ms) = millis();
+                id(blind_stepper).set_target(t);
+          else:
+            - script.execute:
+                id: raise_fault
+                message: !lambda |-
+                  char buf[96];
+                  snprintf(buf, sizeof(buf), "Not moving: supply is %.1f V (needs >= ${motor_min_volts} V)",
+                           id(supply_voltage).state);
+                  return std::string(buf);
+
+  # Flash the red LED and publish the message to "Last error"
+  - id: raise_fault
+    mode: queued
+    parameters:
+      message: string
+    then:
+      - lambda: |-
+          id(fault_active) = true;
+          id(sim_fault_active) = id(sim_firing);
+          id(last_error).publish_state(message);
+          ESP_LOGE("fault", "%s", message.c_str());
+
+  - id: clear_fault
+    then:
+      - lambda: |-
+          id(fault_active) = false;
+          id(sim_fault_active) = false;
+          id(sim_gstat) = 0;
+          id(sim_drv_status) = 0;
+          id(last_error).publish_state("OK");
+
+  # Stop and keep the current position
+  - id: stop_motor
+    then:
+      - lambda: |-
+          id(blind_stepper).stop();
+          id(jog_mode) = false;
+          id(saved_position) = id(blind_stepper).current_position;
+
+  # Correct the step count without moving the blind
+  - id: resync_position
+    parameters:
+      actual: int
+    then:
+      - lambda: |-
+          const int before = id(blind_stepper).current_position;
+          id(blind_stepper).stop();
+          id(blind_stepper).report_position(actual);
+          id(blind_stepper).set_target(actual);
+          id(jog_mode) = false;
+          id(saved_position) = actual;
+          ESP_LOGI("resync", "Position corrected from %d to %d (drift %d)", before, actual, before - actual);
+
+  - id: handle_stall
+    then:
+      - script.execute: stop_motor
+      - script.execute:
+          id: raise_fault
+          message: "STALL - motor stopped (blind jammed, or StallGuard threshold too high)"
+
+  # TMC2209 status codes
+  - id: handle_status
+    parameters:
+      code: int
+    then:
+      - lambda: |-
+          const bool moving = id(blind_stepper).current_position != id(blind_stepper).target_position;
+          switch (code) {
+            case tmc2209::OPEN_LOAD:
+            case tmc2209::OPEN_LOAD_A:
+            case tmc2209::OPEN_LOAD_B:
+              // Also reported at standstill when freewheeling, so ignore it there
+              if (moving || id(sim_firing)) id(raise_fault).execute("OPEN LOAD - a motor coil isn't connected (check J2 / plug)");
+              break;
+            case tmc2209::CP_UNDERVOLTAGE:
+              id(raise_fault).execute("CHARGE PUMP UNDERVOLTAGE - supply too low");
+              break;
+            case tmc2209::OVERTEMPERATURE_PREWARNING:
+              id(raise_fault).execute("OVERTEMP PREWARNING (120C) - lower run_current");
+              break;
+            case tmc2209::OVERTEMPERATURE:
+              id(raise_fault).execute("OVERTEMPERATURE - driver shut down");
+              break;
+            case tmc2209::LOW_SIDE_SHORT_A:
+            case tmc2209::LOW_SIDE_SHORT_B:
+            case tmc2209::LOW_SIDE_SHORT:
+            case tmc2209::GROUND_SHORT_A:
+            case tmc2209::GROUND_SHORT_B:
+            case tmc2209::GROUND_SHORT:
+              id(raise_fault).execute("SHORT on a motor output - unplug power, check J2 and U4");
+              break;
+            case tmc2209::DRIVER_ERROR:
+              id(raise_fault).execute("DRIVER ERROR");
+              break;
+            case tmc2209::RESET:
+              ESP_LOGW("tmc", "driver was reset since last power-on");
+              break;
+            case tmc2209::DIAG_TRIGGERED:
+            case tmc2209::DIAG_TRIGGER_CLEARED:
+              ESP_LOGV("tmc", "DIAG changed (no fault on its own)");
+              break;
+            default:
+              ESP_LOGD("tmc", "status code %d", code);
+              break;
+          }
+
+  # Case numbers match the option order of the "Simulated fault" select
+  - id: trigger_sim_fault
+    then:
+      - if:
+          condition:
+            switch.is_on: sim_enabled
+          then:
+            - lambda: |-
+                const size_t pick = id(sim_scenario).active_index().value_or(0);
+                id(clear_fault).execute();
+                ESP_LOGW("sim", "Simulated fault %u triggered", (unsigned) pick + 1);
+                id(sim_firing) = true;
+                switch (pick) {
+                  case 0:  // Overtemperature warning, motor keeps going
+                    id(sim_drv_status) = 0x01;   // otpw
+                    id(handle_status).execute((int) tmc2209::OVERTEMPERATURE_PREWARNING);
+                    break;
+                  case 1:  // Overtemperature shutdown
+                    id(stop_motor).execute();
+                    id(sim_drv_status) = 0x03;   // otpw + ot
+                    id(sim_gstat) = 0x02;        // drv_err
+                    id(handle_status).execute((int) tmc2209::OVERTEMPERATURE);
+                    break;
+                  case 2:  // Stall
+                    id(handle_stall).execute();
+                    break;
+                  case 3:  // Open load
+                    id(sim_drv_status) = 0x40;   // ola
+                    id(handle_status).execute((int) tmc2209::OPEN_LOAD_A);
+                    break;
+                  case 4:  // Short to ground
+                    id(stop_motor).execute();
+                    id(sim_drv_status) = 0x04;   // s2ga
+                    id(sim_gstat) = 0x02;        // drv_err
+                    id(handle_status).execute((int) tmc2209::GROUND_SHORT_A);
+                    break;
+                  case 5:  // Charge pump undervoltage
+                    id(stop_motor).execute();
+                    id(sim_gstat) = 0x04;        // uv_cp
+                    id(handle_status).execute((int) tmc2209::CP_UNDERVOLTAGE);
+                    break;
+                  case 6:  // Driver error
+                    id(stop_motor).execute();
+                    id(sim_gstat) = 0x02;        // drv_err
+                    id(handle_status).execute((int) tmc2209::DRIVER_ERROR);
+                    break;
+                  case 7:  // Supply too low
+                    id(stop_motor).execute();
+                    id(raise_fault).execute("Not moving: supply is 5.0 V (needs >= ${motor_min_volts} V)");
+                    break;
+                  case 8:  // Driver reset, log only
+                    id(handle_status).execute((int) tmc2209::RESET);
+                    break;
+                  case 9:  // CH224A not answering, log only
+                    ESP_LOGW("pd", "CH224A not answering at 0x%02X (check the i2c scan in the log)", ${ch224_addr});
+                    break;
+                }
+                id(sim_firing) = false;
+                id(driver_status).update();
+          else:
+            - logger.log:
+                level: WARN
+                tag: sim
+                format: "Turn on Simulation mode first"
+
+interval:
+  # Green flashes while moving, red flashes on a fault or ESPHome error.
+  # The manual LED switches override both.
+  - interval: 50ms
+    then:
+      - lambda: |-
+          const uint32_t now = millis();
+          const bool flash = id(led_flashing).state;
+          const bool moving = id(blind_stepper).current_position != id(blind_stepper).target_position ||
+                              (id(sim_enabled).state && id(sim_movement).state);
+          const uint32_t gp = (uint32_t) id(green_flash_ms).state;
+          const bool green_flash = flash && moving && gp > 0 && (now % gp) < gp / 2;
+          id(led_green).set_state(id(led_green_manual).state || green_flash);
+          const bool err = id(fault_active) || (App.get_app_state() & STATUS_LED_ERROR);
+          const bool red_flash = flash && err && (now % ${red_flash_ms}) < ${red_flash_ms} / 2;
+          id(led_red).set_state(id(led_red_manual).state || red_flash);
+  # Save the position once the blind has stopped
+  - interval: 1s
+    then:
+      - if:
+          condition:
+            lambda: |-
+              return !id(jog_mode) &&
+                     id(blind_stepper).current_position == id(blind_stepper).target_position &&
+                     id(blind_stepper).current_position != id(saved_position);
+          then:
+            - lambda: id(saved_position) = id(blind_stepper).current_position;
+  # CH224A status (0x09) and charger current limit (0x50, 50mA steps)
+  - interval: 10s
+    then:
+      - lambda: |-
+          const uint8_t addr = ${ch224_addr};
+          uint8_t reg, val;
+          reg = 0x09;
+          if (id(pd_bus).write(addr, &reg, 1) == i2c::ERROR_OK &&
+              id(pd_bus).read(addr, &val, 1) == i2c::ERROR_OK) {
+            id(pd_active).publish_state((val >> 3) & 0x1);
+          } else {
+            ESP_LOGW("pd", "CH224A not answering at 0x%02X (check the i2c scan in the log)", addr);
+          }
+          reg = 0x50;
+          if (id(pd_bus).write(addr, &reg, 1) == i2c::ERROR_OK &&
+              id(pd_bus).read(addr, &val, 1) == i2c::ERROR_OK) {
+            id(pd_max_current).publish_state(val * 0.05f);
+          }
+
+i2c:
+  id: pd_bus
+  sda: GPIO10
+  scl: GPIO9
+  frequency: 100kHz
+  scan: true
+
+number:
+  # Stop positions in steps. Set these with the "Set ... stop here" buttons.
+  - platform: template
+    name: "Top stop (open)"
+    id: top_stop
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 4780
+    min_value: -2000000
+    max_value: 2000000
+    step: 1
+    mode: box
+  - platform: template
+    name: "Bottom stop (closed)"
+    id: bottom_stop
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 0
+    min_value: -2000000
+    max_value: 2000000
+    step: 1
+    mode: box
+  - platform: template
+    name: "Green flash period"
+    id: green_flash_ms
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 1500
+    min_value: 200
+    max_value: 5000
+    step: 100
+    unit_of_measurement: ms
+    mode: slider
+  # Stalls trigger when "StallGuard result" drops below 2x this value.
+  # Higher is more sensitive.
+  - platform: template
+    name: "StallGuard threshold"
+    id: sg_threshold
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    # A normal lift reads 46-130 on my blind, so 25 was too high
+    initial_value: 10
+    min_value: 0
+    max_value: 255
+    step: 1
+    mode: box
+    on_value:
+      - tmc2209.stallguard:
+          threshold: !lambda return (int) x;
+
+switch:
+  # Manual LED control for testing
+  - platform: template
+    name: "LED D1 (red)"
+    id: led_red_manual
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+  - platform: template
+    name: "LED D2 (green)"
+    id: led_green_manual
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+  # Turn off to keep both LEDs dark, e.g. in a bedroom
+  - platform: template
+    name: "LED flashing"
+    id: led_flashing
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+  # Fault simulation. Turning it off clears a simulated fault, not a real one.
+  - platform: template
+    name: "Simulation mode"
+    id: sim_enabled
+    device_id: sim_device
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    on_turn_off:
+      - switch.turn_off: sim_movement
+      - if:
+          condition:
+            lambda: return id(sim_fault_active);
+          then:
+            - script.execute: clear_fault
+            - component.update: driver_status
+  # Flashes the green LED without moving the motor
+  - platform: template
+    name: "Simulate movement (green LED)"
+    id: sim_movement
+    device_id: sim_device
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+
+select:
+  # Option order matches the case numbers in trigger_sim_fault
+  - platform: template
+    name: "Simulated fault"
+    id: sim_scenario
+    device_id: sim_device
+    optimistic: true
+    options:
+      - "Overtemperature warning (120C)"
+      - "Overtemperature shutdown"
+      - "Stall"
+      - "Motor coil disconnected"
+      - "Short circuit"
+      - "Charge pump undervoltage"
+      - "Driver error"
+      - "Supply too low"
+      - "Driver reset (log only)"
+      - "USB-PD chip not answering (log only)"
+    initial_option: "Overtemperature warning (120C)"
+  # Voltage requested from the charger. Do not add 28 V, C15 is only rated 35 V.
+  - platform: template
+    name: "PD voltage request"
+    id: pd_voltage_select
+    optimistic: true
+    options: ["5 V", "9 V", "12 V", "15 V", "20 V"]
+    initial_option: "20 V"
+    on_value:
+      - lambda: |-
+          uint8_t buf[2] = {0x0A, (uint8_t) i};
+          if (id(pd_bus).write(${ch224_addr}, buf, 2) != i2c::ERROR_OK) {
+            ESP_LOGW("pd", "Couldn't write voltage request to CH224A");
+          } else {
+            ESP_LOGI("pd", "Requested %s from the charger", x.c_str());
+          }
+
+sensor:
+  - platform: adc
+    pin: GPIO1
+    id: supply_voltage
+    name: "Supply voltage"
+    attenuation: 12db
+    update_interval: 1s
+    accuracy_decimals: 1
+    unit_of_measurement: "V"
+    filters:
+      - multiply: 11.0
+      - sliding_window_moving_average:
+          window_size: 5
+          send_every: 5
+  - platform: template
+    id: pd_max_current
+    name: "PD charger max current"
+    unit_of_measurement: "A"
+    accuracy_decimals: 2
+    update_interval: never
+  # 0-510, lower means more load. Use this to pick the StallGuard threshold.
+  - platform: tmc2209
+    tmc2209_id: blind_stepper
+    type: stallguard_result
+    name: "StallGuard result"
+    update_interval: 250ms
+
+binary_sensor:
+  - platform: gpio
+    name: "PD power good"
+    pin:
+      number: GPIO11
+      inverted: true
+  - platform: template
+    id: pd_active
+    name: "PD contract active"
+  - platform: template
+    id: motor_power_ok
+    name: "Motor power OK"
+    lambda: return id(supply_voltage).state >= ${motor_min_volts};
+  - platform: gpio
+    name: "Board button"
+    pin:
+      number: GPIO0
+      inverted: true
+      ignore_strapping_warning: true
+      mode:
+        input: true
+        pullup: true
+    filters:
+      - delayed_on: 30ms
+    on_press:
+      - cover.toggle: window_blind
+
+# 0% = bottom stop (closed), 100% = top stop (open)
+cover:
+  - platform: template
+    name: "Window Blind"
+    id: window_blind
+    device_class: blind
+    has_position: true
+    optimistic: false
+    lambda: |-
+      const float b = id(bottom_stop).state;
+      const float t = id(top_stop).state;
+      if (t == b) return 0.0f;
+      float p = ((float) id(blind_stepper).current_position - b) / (t - b);
+      return p < 0.0f ? 0.0f : (p > 1.0f ? 1.0f : p);
+    open_action:
+      - script.execute:
+          id: move_to
+          target: !lambda return (int) id(top_stop).state;
+          limited: true
+    close_action:
+      - script.execute:
+          id: move_to
+          target: !lambda return (int) id(bottom_stop).state;
+          limited: true
+    position_action:
+      - script.execute:
+          id: move_to
+          target: !lambda |-
+            const float b = id(bottom_stop).state;
+            return (int) (b + pos * (id(top_stop).state - b));
+          limited: true
+    stop_action:
+      - stepper.set_target:
+          id: blind_stepper
+          target: !lambda return id(blind_stepper).current_position;
+
+button:
+  # Jogging ignores the stops. Swap the signs if your motor runs the other way.
+  - platform: template
+    name: "JOG UP"
+    on_press:
+      - script.execute:
+          id: move_to
+          target: !lambda return id(blind_stepper).current_position + 1000000;
+          limited: false
+  - platform: template
+    name: "JOG DOWN"
+    on_press:
+      - script.execute:
+          id: move_to
+          target: !lambda return id(blind_stepper).current_position - 1000000;
+          limited: false
+  - platform: template
+    name: "JOG STOP"
+    on_press:
+      - lambda: |-
+          id(blind_stepper).stop();
+          id(jog_mode) = false;
+          id(saved_position) = id(blind_stepper).current_position;
+  - platform: template
+    name: "Set TOP stop here"
+    entity_category: config
+    on_press:
+      - lambda: |-
+          id(blind_stepper).stop();
+          id(jog_mode) = false;
+          id(saved_position) = id(blind_stepper).current_position;
+      - number.set:
+          id: top_stop
+          value: !lambda return id(blind_stepper).current_position;
+  - platform: template
+    name: "Set BOTTOM stop here"
+    entity_category: config
+    on_press:
+      - lambda: |-
+          id(blind_stepper).stop();
+          id(jog_mode) = false;
+          id(saved_position) = id(blind_stepper).current_position;
+      - number.set:
+          id: bottom_stop
+          value: !lambda return id(blind_stepper).current_position;
+  # To fix drift, jog to the real end and press the matching button
+  - platform: template
+    name: "Re-sync: blind is at TOP"
+    entity_category: config
+    on_press:
+      - script.execute:
+          id: resync_position
+          actual: !lambda return (int) id(top_stop).state;
+  - platform: template
+    name: "Re-sync: blind is at BOTTOM"
+    entity_category: config
+    on_press:
+      - script.execute:
+          id: resync_position
+          actual: !lambda return (int) id(bottom_stop).state;
+  - platform: template
+    name: "Clear error"
+    on_press:
+      - script.execute: clear_fault
+      - component.update: driver_status
+  # Fault simulation
+  - platform: template
+    name: "Trigger fault"
+    device_id: sim_device
+    on_press:
+      - script.execute: trigger_sim_fault
+  - platform: template
+    name: "Clear fault"
+    device_id: sim_device
+    on_press:
+      - script.execute: clear_fault
+      - component.update: driver_status
+
+text_sensor:
+  - platform: template
+    id: last_error
+    name: "Last error"
+    update_interval: never
+  # GSTAT, IOIN, CHOPCONF and DRV_STATUS in one line
+  - platform: template
+    id: driver_status
+    name: "Driver status"
+    update_interval: 10s
+    lambda: |-
+      const uint32_t gstat  = id(blind_stepper).read_register(0x01) | id(sim_gstat);
+      const uint32_t ioin   = id(blind_stepper).read_register(0x06);
+      const uint32_t chop   = id(blind_stepper).read_register(0x6C);
+      const uint32_t status = id(blind_stepper).read_register(0x6F) | id(sim_drv_status);
+      if (ioin == 0 && chop == 0) return std::string("UART READ FAILED - check R5 / GPIO5 / GPIO16");
+      std::string r = ((ioin >> 24) == 0x21) ? "TMC2209 OK" : "unexpected chip version";
+      r += (ioin & 0x1) ? " | ENN=HIGH (disabled)" : " | enabled";
+      r += " | CS=" + esphome::to_string((status >> 16) & 0x1F);
+      if ((gstat >> 2) & 0x1)  r += " | UV_CP (supply low)";
+      if ((status >> 6) & 0x3) r += " | OPEN LOAD (only meaningful while moving)";
+      if ((status >> 4) & 0x3) r += " | LOW SIDE SHORT";
+      if ((status >> 2) & 0x3) r += " | SHORT TO GND";
+      if ((status >> 1) & 0x1) r += " | OVERTEMP";
+      else if (status & 0x1)   r += " | overtemp warning";
+      if ((gstat >> 1) & 0x1)  r += " | DRV_ERR (driver shut its outputs off)";
+      char raw[64];
+      snprintf(raw, sizeof(raw), " | raw GSTAT=%02X DRV_STATUS=%08X",
+               (unsigned) gstat, (unsigned) status);
+      r += raw;
+      return r;

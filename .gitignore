@@ -1,0 +1,12 @@
+# ESPHome
+.esphome/
+secrets.yaml
+
+# KiCad
+*.kicad_prl
+*.lck
+*-backups/
+.history/
+fp-info-cache
+
+.DS_Store
