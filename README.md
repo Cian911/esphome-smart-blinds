@@ -10,7 +10,7 @@ This repo has the ESPHome config, the KiCad project, the production files and th
 
 ### 🎬 Watch the build
 
-[![Watch the build video on YouTube](./images/video-thumbnail.jpg)](https://www.youtube.com/watch?v=g4Y59yupvxY)
+[![Watch the build video on YouTube](./images/video-thumbnail.jpg)](https://www.youtube.com/watch?v=3yNz7yBt0UM)
 
 ---
 
