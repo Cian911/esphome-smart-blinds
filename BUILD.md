@@ -30,10 +30,22 @@ Check these before you order:
 | `motor-mount.3mf` | Motor and controller mount |
 | `pcb-cover.3mf` | Controller cover |
 | `chain-gear-10-pocket.3mf` | Chain gear, 10 pockets at 5.69 mm pitch |
+| `smart-blinds-bambu-p1s.3mf` | All three parts as a Bambu Studio project |
 
 These are modified from [Minimalistic Motorized Roller Blinds](https://makerworld.com/en/models/213425-minimalistic-motorized-roller-blinds-nema-17-stepp#profileId-356543) by Lush.
 
 Chain sizes vary, so measure the spacing between the beads on yours before printing the gear.
+
+### Bambu Studio project
+
+`smart-blinds-bambu-p1s.3mf` is set up and sliced for a P1S with a 0.4 mm nozzle and a textured PEI plate. For another printer, change it in Bambu Studio and slice again.
+
+| Plate | Parts | Filament | Time | Weight |
+| --- | --- | --- | --- | --- |
+| 1 | Motor mount, chain gear | PETG HF | 2 h 16 min | 58 g |
+| 2 | Controller cover | Translucent PETG | 46 min | 15 g |
+
+It uses 0.20 mm layers, 4 walls and 25% gyroid infill, with the gear at 100%. Only the mount has supports. Clear them out of the gear slot before fitting the gear.
 
 ## Wiring
 
