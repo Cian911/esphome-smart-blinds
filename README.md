@@ -1,6 +1,6 @@
 # 🪟 esphome-smart-blinds
 
-![Controller board mounted below the stepper motor, with the green status LED lit](./images/smart-blinds.jpg)
+![Controller board mounted below the stepper motor, with the green status LED lit](./images/mounted-controller.jpg)
 
 A custom USB-C powered controller that motorises a chain-driven roller blind, running [ESPHome](https://esphome.io) and controlled from Home Assistant.
 
