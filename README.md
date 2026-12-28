@@ -8,6 +8,10 @@ The board has an ESP32-S3, a TMC2209 stepper driver and a CH224A USB-PD chip, so
 
 This repo has the ESPHome config, the KiCad project, the production files and the printable parts.
 
+### 🎬 Watch the build
+
+[![Watch the build video on YouTube](./images/video-thumbnail.jpg)](https://www.youtube.com/watch?v=g4Y59yupvxY)
+
 ---
 
 ## ✨ Features
