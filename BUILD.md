@@ -25,6 +25,8 @@ Check these before you order:
 
 ## Printed parts
 
+![Exploded view of the chain gear, motor mount and controller cover](./images/printed-parts.jpg)
+
 | File | Part |
 | --- | --- |
 | `motor-mount.3mf` | Motor and controller mount |
@@ -48,6 +50,8 @@ Chain sizes vary, so measure the spacing between the beads on yours before print
 It uses 0.20 mm layers, 4 walls and 25% gyroid infill, with the gear at 100%. Only the mount has supports. Clear them out of the gear slot before fitting the gear.
 
 ## Wiring
+
+![Controller with the cover off, showing the motor, printed mount and board](./images/inside-labelled.jpg)
 
 The motor plugs into J2. One coil goes to pins 1 and 2, the other to pins 3 and 4. To find a coil pair, check for a few ohms between two of the wires with a multimeter.
 
