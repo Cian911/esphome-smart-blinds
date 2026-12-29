@@ -29,6 +29,21 @@ This repo has the ESPHome config, the KiCad project, the production files and th
 
 ---
 
+## 🛒 Pre-order a Board
+
+Don't want to have the board made yourself? You can pre-order the board from the [KeenOnTech shop](https://keenontech.myshopify.com/):
+
+| Version | Price | What you get |
+| --- | --- | --- |
+| Assembled | €59 | 1 × fully soldered board |
+| Bare PCB | €15 | 1 × unpopulated board, you supply and solder the parts |
+
+These are pre-orders, so nothing is in stock yet. Boards are expected to ship by the end of March 2027, and you pay in full when you order. You can cancel for a full refund at any time before your board ships.
+
+Shipping is extra and available to Ireland and the EU. The motor, charger, cables and 3D printed parts are not included.
+
+---
+
 ## 📦 Installation
 
 1. Copy `smart-blinds.yaml` into your ESPHome config folder.
